@@ -104,6 +104,7 @@ FEMALE_NAMES = {
     "мария","наталья","оксана","ольга","полина","светлана","софия","татьяна","юлия","яна",
     "настя","катя","маша","даша","лена","оля","таня","юля","вика","марго","kate",
 }
+
 async def fetch_json(session: aiohttp.ClientSession, url: str):
     try:
         async with session.get(url, timeout=12) as resp:
@@ -293,6 +294,7 @@ def make_probability_graph(probs: dict, title: str = "Вероятность") -
     plt.close(fig)
     buf.seek(0)
     return buf.read()
+    }
     async def text_to_voice(text: str) -> Optional[bytes]:
     try:
         import edge_tts
