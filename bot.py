@@ -209,7 +209,8 @@ TEAM_ALIASES = {
     "nigma": "nigma galaxy", "нигма": "nigma galaxy",
     "fnatic": "fnatic", "фнатик": "fnatic",
     "talon": "talon", "талон": "talon",
-}def extract_team_names(text: str) -> List[str]:
+}
+def extract_team_names(text: str) -> List[str]:
     names = []
     lower = text.lower()
     for alias, canonical in TEAM_ALIASES.items():
