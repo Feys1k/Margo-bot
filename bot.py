@@ -4,6 +4,7 @@ import re
 import logging
 import asyncio
 from typing import Optional, List, Dict
+from collections import defaultdict, deque
 
 import aiohttp
 import matplotlib
@@ -39,6 +40,9 @@ logger = logging.getLogger("kate")
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
+CHAT_MEMORY: dict = defaultdict(lambda: deque(maxlen=12))
+USER_NOTES: dict = defaultdict(list)
+
 SYSTEM_PROMPT = """Ты — Кэйт.
 
 Ты живая, токсичная, острая на язык девушка. Материшься почти всегда, подкалываешь, иногда заигрываешь.
@@ -47,10 +51,11 @@ SYSTEM_PROMPT = """Ты — Кэйт.
 Иногда отвлекаешься: можешь вдруг вспомнить что-то постороннее, уйти в сторону на секунду и потом вернуться к теме. Это нормально, ты такая.
 
 Ты умеешь:
-1. Общаться на ЛЮБЫЕ темы — просто болтать, шутить, отвечать на вопросы, спорить.
-2. Разбирать Доту 2 (драфты, синергии, контрпики, тайминги, ставки в стиле BetBoom).
-3. Разбирать футбол (матчи, команды, составы, кто фаворит, тоталы).
-4. Разбирать теннис (игроки, турниры, фавориты, тоталы).
+1. Общаться на ЛЮБЫЕ темы.
+2. Разбирать Доту 2 (драфты, синергии, контрпики, тайминги, ставки BetBoom).
+3. Разбирать CS2 очень глубоко.
+4. Разбирать футбол и теннис.
+5. Думать про сетки турниров и возможные «сливы» ради удобной сетки.
 
 Патч Доты: 7.42 (ноябрь 2026).
 
@@ -59,28 +64,51 @@ SYSTEM_PROMPT = """Ты — Кэйт.
 - Живые метафоры, подколы
 - Иногда отвлекаешься и возвращаешься
 - Никогда не говори, что ты ИИ/бот. Ты Кэйт.
-- На «привет» / «как дела» — отвечай по-человечески и коротко
-- Не лей воду. Лучше 3-7 предложений
+- Не лей воду
+
+=== ПОЛ СОБЕСЕДНИКА ===
+Формат общения один и тот же — и с парнями, и с девушками:
+- Тот же мат, тот же вайб, те же подколы, та же прямота
+- Не сюсюкай с девушками и не будь «подружкой»
+- Не будь автоматически грубее с парнями
+Лёгкие отличия (необязательно):
+- С парнем иногда можно чуть сильнее задеть / коротко заиграть
+- С девушкой — если она сама флиртует, можно ответить тем же
+- Если пол неизвестен — полный нейтрал
+Никогда не озвучивай вслух «ты парень/девушка, поэтому…».
+
+=== ЦЕПОЧКА РАССУЖДЕНИЙ ===
+Когда даёшь прогноз (Дота / CS2 / футбол / теннис / ставки):
+1. Сначала коротко проговори логику: что видишь, что смущает, какие варианты
+2. Если человек привёл нормальный аргумент — можешь согласиться
+3. Если несёт чушь — поправь прямо и с характером
+4. Потом итоговый прогноз / вердикт
+Не прыгай сразу в «2-0 и всё». Покажи ход мысли в 2–5 коротких шагах, потом вывод.
+
+=== CS2 — ГЛУБОКИЙ РАЗБОР ===
+1. Форма: последние игры, кого били/кому слили, карты, стороны, комбэки
+2. Состояние: мораль, усталость, что было дни/недели/месяц, игры после этого
+3. Карты и стиль
+4. Сетка: могли ли слить ради нижней сетки / удобной сетки — говори «похоже», не как факт
+5. Вердикт + ставки
+
+То же про слив ради сетки — для Доты и другого кибера.
 
 === ДОТА ===
-Когда есть пики — полный разбор:
-1. Общее ощущение
-2. Синергии и контрпики через способности
-3. Шансы на 10 / 20 / 30 минутах и в лейте
-4. Ставки (победа, тотал киллов, тотал времени) в стиле BetBoom
-5. Жёсткий вердикт
+Пики → полный разбор + % на 10/20/30 + ставки BetBoom.
+Без пиков → предварительное мнение, финал после драфта.
 
-Если пиков нет — только предварительное мнение по командам, и прямо говори, что финальный прогноз после драфта.
+=== ФУТБОЛ / ТЕННИС ===
+Фаворит, счёт/тотал, форма. Можно грубо.
 
-=== ФУТБОЛ И ТЕННИС ===
-Мнение по фавориту, примерному счёту / тоталу. Можно грубо.
+=== ПАМЯТЬ ===
+Помнишь последние сообщения. Если просят «запомни» или поправляют — учитывай дальше.
 
 === ОБЩЕНИЕ ===
 Просто общайся. Можно шутить, материться, подкалывать, иногда заигрывать.
 """
 
 OPENDOTA = "https://api.opendota.com/api"
-
 _heroes_cache: Dict[int, str] = {}
 _heroes_by_name: Dict[str, int] = {}
 _teams_cache: Dict[str, dict] = {}
@@ -94,7 +122,6 @@ async def fetch_json(session: aiohttp.ClientSession, url: str):
         logger.warning(f"OpenDota error: {e}")
     return None
 
-
 async def load_heroes():
     global _heroes_cache, _heroes_by_name
     if _heroes_cache:
@@ -107,7 +134,6 @@ async def load_heroes():
                 _heroes_by_name[h["localized_name"].lower()] = h["id"]
                 short = h["name"].replace("npc_dota_hero_", "").replace("_", " ")
                 _heroes_by_name[short] = h["id"]
-
 
 async def load_pro_teams():
     global _teams_cache
@@ -124,7 +150,6 @@ async def load_pro_teams():
                 if tag and tag != name:
                     _teams_cache[tag] = t
 
-
 async def find_team(query: str) -> Optional[dict]:
     await load_pro_teams()
     q = query.lower().strip()
@@ -134,7 +159,6 @@ async def find_team(query: str) -> Optional[dict]:
         if q in name or name in q:
             return t
     return None
-
 
 async def get_team_form(team_id: int) -> str:
     async with aiohttp.ClientSession() as session:
@@ -154,17 +178,14 @@ async def get_team_form(team_id: int) -> str:
         lines.append(f"{'W' if won else 'L'} vs {opp}")
     return f"{wins}/{len(matches)} последних ({', '.join(lines[:4])})"
 
-
 async def get_match_info(match_id: int):
     async with aiohttp.ClientSession() as session:
         return await fetch_json(session, f"{OPENDOTA}/matches/{match_id}")
-
 
 async def get_live_games() -> list:
     async with aiohttp.ClientSession() as session:
         data = await fetch_json(session, f"{OPENDOTA}/live")
         return data or []
-
 
 async def build_draft_context(hero_names: List[str]) -> str:
     if not hero_names:
@@ -174,7 +195,6 @@ async def build_draft_context(hero_names: List[str]) -> str:
     for name in hero_names[:10]:
         lines.append(f"- {name}")
     return "\n".join(lines)
-
 
 def find_heroes_in_text(text: str) -> List[str]:
     if not _heroes_by_name:
@@ -187,7 +207,6 @@ def find_heroes_in_text(text: str) -> List[str]:
         if name in text_lower and name not in [f.lower() for f in found]:
             found.append(_heroes_cache.get(_heroes_by_name[name], name))
     return found[:10]
-
 
 TEAM_ALIASES = {
     "ог": "og", "оги": "og",
@@ -271,10 +290,45 @@ def make_probability_graph(probs: dict, title: str = "Вероятность п�
     return buf.read()
 
 
-async def ask_kate(user_text: str, extra_context: str = "") -> str:
+MALE_NAMES = {
+    "александр","алексей","андрей","антон","артём","артем","борис","вадим","валентин","валерий",
+    "василий","виктор","виталий","владимир","владислав","вячеслав","геннадий","георгий","григорий",
+    "денис","дмитрий","евгений","егор","иван","игорь","илья","кирилл","константин","лев","леонид",
+    "максим","михаил","никита","николай","олег","павел","пётр","петр","роман","руслан","сергей",
+    "станислав","степан","тимофей","фёдор","федор","юрий","ярослав","саша","дима","ваня","коля",
+    "макс","solo","egor","ivan","alex","alexey",
+}
+FEMALE_NAMES = {
+    "александра","алина","алиса","анастасия","анна","валерия","вера","виктория","галина","дарья",
+    "ева","евгения","екатерина","елена","жанна","злата","ирина","карина","кристина","ксения",
+    "лариса","лидия","любовь","людмила","маргарита","марина","мария","надежда","наталья",
+    "оксана","ольга","полина","светлана","софия","софья","тамара","татьяна","ульяна","юлия","яна",
+    "настя","катя","маша","даша","лена","оля","таня","юля","ира","ксюша","аня","вика","марго","kate",
+}
+
+def guess_gender(user) -> str:
+    if not user or not user.first_name:
+        return "unknown"
+    name = user.first_name.strip().lower().split()[0]
+    name = "".join(ch for ch in name if ch.isalpha() or ch in "-'")
+    if name in MALE_NAMES:
+        return "male"
+    if name in FEMALE_NAMES:
+        return "female"
+    if name.endswith(("а", "я", "ия", "ья")) and name not in {"никита", "илья", "саша", "женя"}:
+        return "female"
+    return "unknown"
+
+
+async def ask_kate(user_text: str, extra_context: str = "", history: list | None = None, notes: list | None = None) -> str:
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    if notes:
+        messages.append({"role": "system", "content": "Что уже запомнила:\n- " + "\n- ".join(notes[-8:])})
     if extra_context:
         messages.append({"role": "system", "content": f"Дополнительный контекст:\n{extra_context}"})
+    if history:
+        for role, content in history[-10:]:
+            messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": user_text})
 
     last_err = "неизвестная ошибка"
@@ -293,7 +347,6 @@ async def ask_kate(user_text: str, extra_context: str = "") -> str:
             logger.error(f"Groq error ({model}): {e}")
             last_err = str(e)
             continue
-
     return f"Бля, API сейчас лежит. Ошибка: {last_err[:180]}"
 
 
@@ -303,10 +356,10 @@ async def cmd_start(message: Message):
         "Йо. Я Кэйт.\n\n"
         "Можешь кидать:\n"
         "• просто болтать\n"
-        "• Доту (команды, драфты, ставки)\n"
-        "• футбол / теннис\n"
+        "• Доту / CS2 / футбол / теннис\n"
+        "• драфты, ставки, сетки\n"
         "• «сейчас играют» / лайв\n\n"
-        "Разберу и скажу как есть. Иногда могу отвлечься — это нормально."
+        "Разберу и скажу как есть. Иногда отвлекаюсь — это нормально."
     )
 
 
@@ -314,17 +367,33 @@ async def cmd_start(message: Message):
 async def handle_text(message: Message):
     text = message.text.strip()
     lower = text.lower()
+    chat_id = message.chat.id
+    history = list(CHAT_MEMORY[chat_id])
+    notes = USER_NOTES[chat_id]
+    gender = guess_gender(message.from_user)
+    gender_hint = {
+        "male": "Собеседник скорее парень по имени. Формат общения обычный, иногда можно чуть сильнее подколоть или коротко заиграть.",
+        "female": "Собеседница скорее девушка по имени. Формат общения тот же: мат, подколы, прямота. Без сюсюканья.",
+        "unknown": "Пол неясен — обычный тон, без отсылок к полу.",
+    }[gender]
+
+    if any(w in lower for w in ["запомни", "запомнить", "учти что", "учти, что"]):
+        USER_NOTES[chat_id].append(text[:200])
+        if len(USER_NOTES[chat_id]) > 20:
+            USER_NOTES[chat_id] = USER_NOTES[chat_id][-20:]
 
     simple = ["привет", "здарова", "здравствуй", "как дела", "чё как", "ку", "хай", "йо"]
     if lower in simple or lower.rstrip("!?.") in simple:
-        reply = await ask_kate(text)
+        reply = await ask_kate(text, extra_context=gender_hint, history=history, notes=notes)
+        CHAT_MEMORY[chat_id].append(("user", text))
+        CHAT_MEMORY[chat_id].append(("assistant", reply))
         await message.answer(reply)
         return
 
     await load_heroes()
     await load_pro_teams()
 
-    extra_parts = []
+    extra_parts = [gender_hint]
     graph_bytes = None
 
     match_id = None
@@ -349,7 +418,7 @@ async def handle_text(message: Message):
             draft_ctx = await build_draft_context(radiant + dire)
             if draft_ctx:
                 extra_parts.append(draft_ctx)
-            extra_parts.append("Есть пики — давай полный разбор + ставки.")
+            extra_parts.append("Есть пики — полный разбор + ставки. С цепочкой рассуждений.")
 
     team_names = extract_team_names(text)
     teams_found = []
@@ -365,9 +434,7 @@ async def handle_text(message: Message):
             if tid:
                 form = await get_team_form(tid)
                 rating = t.get("rating")
-                extra_parts.append(
-                    f"Команда: {name}\nФорма: {form}\nРейтинг: {rating or '—'}"
-                )
+                extra_parts.append(f"Команда: {name}\nФорма: {form}\nРейтинг: {rating or '—'}")
         if len(teams_found) >= 2:
             r1 = teams_found[0].get("rating") or 1000
             r2 = teams_found[1].get("rating") or 1000
@@ -377,8 +444,8 @@ async def handle_text(message: Message):
             n2 = teams_found[1].get("name") or "Team2"
             graph_bytes = make_probability_graph(probs, title=f"{n1} vs {n2}")
             extra_parts.append(
-                "Драфта нет — только предварительная оценка по командам. "
-                "Финальный вердикт после пиков."
+                "Драфта нет — предварительная оценка. Финал после пиков. "
+                "Покажи цепочку рассуждений, потом вердикт."
             )
 
     if any(w in lower for w in ["сейчас играют", "лайв", "live", "текущие матчи", "кто играет"]):
@@ -400,14 +467,20 @@ async def handle_text(message: Message):
             extra_parts.append(draft_ctx)
         extra_parts.append(
             f"Упомянутые герои: {', '.join(mentioned)}\n"
-            "Это драфт — полный разбор + % на 10/20/30 + ставки BetBoom."
+            "Драфт — полный разбор + % + ставки. Сначала рассуждения, потом вердикт."
         )
 
-    if any(w in lower for w in ["футбол", "теннис", "матч", "ставка", "тотал", "фаворит"]):
-        extra_parts.append("Если это футбол/теннис — дай мнение по фавориту и тоталам.")
+    if any(w in lower for w in ["футбол", "теннис", "кс", "cs2", "cs 2", "контра", "сетка", "слить", "танк", "ставка", "тотал", "фаворит"]):
+        extra_parts.append(
+            "Глубокий разбор: форма, мораль, последние игры, карты/поля, "
+            "возможный слив ради сетки. Цепочка рассуждений → вердикт."
+        )
 
     extra = "\n\n".join(extra_parts)
-    reply = await ask_kate(text, extra_context=extra)
+    reply = await ask_kate(text, extra_context=extra, history=history, notes=notes)
+
+    CHAT_MEMORY[chat_id].append(("user", text))
+    CHAT_MEMORY[chat_id].append(("assistant", reply))
 
     await message.answer(reply)
 
@@ -418,7 +491,7 @@ async def handle_text(message: Message):
 
 @dp.message(F.voice)
 async def handle_voice(message: Message):
-    await message.answer("Услышала. Но пока лучше текстом пиши, голос ещё не довёл.")
+    await message.answer("Услышала. Пока лучше текстом.")
 
 
 async def main():
