@@ -26,9 +26,12 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 if not BOT_TOKEN or not GROQ_API_KEY:
     raise RuntimeError("Нужны BOT_TOKEN и GROQ_API_KEY в переменных окружения")
 
+import httpx
+_http = httpx.AsyncClient(timeout=60.0)
 client = AsyncOpenAI(
     api_key=GROQ_API_KEY,
-    base_url="https://api.groq.com/openai/v1"
+    base_url="https://api.groq.com/openai/v1",
+    http_client=_http,
 )
 
 MODEL = "openai/gpt-oss-20b"
