@@ -295,6 +295,7 @@ def make_probability_graph(probs: dict, title: str = "Вероятность") -
     buf.seek(0)
     return buf.read()
     }
+    
     async def text_to_voice(text: str) -> Optional[bytes]:
     try:
         import edge_tts
