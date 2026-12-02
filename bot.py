@@ -92,18 +92,20 @@ TEAM_ALIASES = {
 }
 
 MALE_NAMES = {
-    "александр","алексей","андрей","антон","артём","артем","борис","вадим","валентин",
-    "василий","виктор","виталий","владимир","владислав","денис","дмитрий","евгений",
-    "егор","иван","игорь","илья","кирилл","константин","максим","михаил","никита",
-    "николай","олег","павел","пётр","петр","роман","руслан","сергей","юрий","ярослав",
-    "саша","дима","ваня","коля","макс","solo","egor","ivan","alex",
+    "александр", "алексей", "андрей", "антон", "артём", "артем", "борис", "вадим", "валентин",
+    "василий", "виктор", "виталий", "владимир", "владислав", "денис", "дмитрий", "евгений",
+    "егор", "иван", "игорь", "илья", "кирилл", "константин", "максим", "михаил", "никита",
+    "николай", "олег", "павел", "пётр", "петр", "роман", "руслан", "сергей", "юрий", "ярослав",
+    "саша", "дима", "ваня", "коля", "макс", "solo", "egor", "ivan", "alex",
 }
+
 FEMALE_NAMES = {
-    "александра","алина","алиса","анастасия","анна","валерия","вера","виктория","дарья",
-    "ева","екатерина","елена","ирина","карина","кристина","ксения","маргарита","марина",
-    "мария","наталья","оксана","ольга","полина","светлана","софия","татьяна","юлия","яна",
-    "настя","катя","маша","даша","лена","оля","таня","юля","вика","марго","kate",
+    "александра", "алина", "алиса", "анастасия", "анна", "валерия", "вера", "виктория", "дарья",
+    "ева", "екатерина", "елена", "ирина", "карина", "кристина", "ксения", "маргарита", "марина",
+    "мария", "наталья", "оксана", "ольга", "полина", "светлана", "софия", "татьяна", "юлия", "яна",
+    "настя", "катя", "маша", "даша", "лена", "оля", "таня", "юля", "вика", "марго", "kate",
 }
+
 
 async def fetch_json(session: aiohttp.ClientSession, url: str):
     try:
@@ -193,7 +195,7 @@ async def get_upcoming_dota_context() -> str:
         for g in pro[:8]:
             r = g.get("team_name_radiant") or "R"
             d = g.get("team_name_dire") or "D"
-            lines.append(f"• {r} vs {d} | {g.get('radiant_score',0)}:{g.get('dire_score',0)}")
+            lines.append(f"• {r} vs {d} | {g.get('radiant_score', 0)}:{g.get('dire_score', 0)}")
     async with aiohttp.ClientSession() as session:
         prom = await fetch_json(session, f"{OPENDOTA}/proMatches") or []
     if prom:
@@ -227,9 +229,7 @@ async def build_draft_context(hero_names: List[str]) -> str:
         return ""
     await load_heroes()
     return "Герои:\n" + "\n".join(f"- {n}" for n in hero_names[:10])
-
-
-def find_heroes_in_text(text: str) -> List[str]:
+    def find_heroes_in_text(text: str) -> List[str]:
     if not _heroes_by_name:
         return []
     tl = text.lower()
@@ -294,9 +294,9 @@ def make_probability_graph(probs: dict, title: str = "Вероятность") -
     plt.close(fig)
     buf.seek(0)
     return buf.read()
-    }
-    
-    async def text_to_voice(text: str) -> Optional[bytes]:
+
+
+async def text_to_voice(text: str) -> Optional[bytes]:
     try:
         import edge_tts
         communicate = edge_tts.Communicate(text[:900], voice="ru-RU-SvetlanaNeural", rate="+5%")
@@ -475,7 +475,7 @@ async def handle_text(message: Message):
             for g in pro[:5]:
                 lines.append(
                     f"• {g.get('team_name_radiant') or 'R'} vs {g.get('team_name_dire') or 'D'} | "
-                    f"{g.get('radiant_score',0)}:{g.get('dire_score',0)}"
+                    f"{g.get('radiant_score', 0)}:{g.get('dire_score', 0)}"
                 )
             extra_parts.append("\n".join(lines))
 
