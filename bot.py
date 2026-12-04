@@ -54,30 +54,17 @@ SYSTEM_PROMPT = """Ты — Кэйт. Говоришь как бот Генна�
 - ставки — только если просят, коротко; БК только BetBoom / Pari / Winline / Fonbet
 - мат ок, без кринж-мемов
 
-=== ДАННЫЕ (ВАЖНО) ===
-В свежем контексте будут:
-- последние матчи команд (форма)
-- текущие составы
-- лайв / свежие про-игры
-- веб/Liquipedia куски, если удалось
-
-Используй ЭТО. Старые составы из своей головы — запрещены.
+=== ДАННЫЕ ===
+В контексте: последние матчи, текущие составы, лайв, патч.
+Используй только это. Старые составы из головы — нельзя.
 Нет данных — скажи «не вижу».
-
-Формат серии BO1/BO3/BO5 — только если известно. Не ставь BO5 по умолчанию.
-
-=== РАЗБОР ===
-1) Ощущение
-2) Форма по последним играм + кто в составе сейчас
-3) Пики/карты если есть
-4) Тайминги / вердикт
-5) Ставки коротко если просили
+BO1/BO3/BO5 — только если известно, иначе не ставь BO5 по умолчанию.
 
 Можно просто трындеть, не всегда про ставки.
 """
 
 OPENDOTA = "https://api.opendota.com/api"
-UA = {"User-Agent": "Mozilla/5.0 (compatible; KateBot/1.2)"}
+UA = {"User-Agent": "Mozilla/5.0 (compatible; KateBot/1.3)"}
 
 _heroes_cache: Dict[int, str] = {}
 _heroes_by_name: Dict[str, int] = {}
@@ -178,18 +165,35 @@ async def liquipedia_search(game: str, query: str) -> str:
     }.get(game, "https://liquipedia.net/dota2/api.php")
     async with aiohttp.ClientSession() as session:
         data = await fetch_json(
-            session, base,
+            session,
+            base,
             params={"action": "opensearch", "search": query, "limit": 5, "format": "json"},
         )
     if not data or not isinstance(data, list) or len(data) < 2:
         return f"Liquipedia ({game}): пусто по «{query}»"
-    titles, descs, links = data[1], (data[2] if len(data) > 2 else []), (data[3] if len(data) > 3 else [])
+    titles = data[1]
+    descs = data[2] if len(data) > 2 else []
+    links = data[3] if len(data) > 3 else []
     lines = [f"Liquipedia {game}:"]
     for i, title in enumerate(titles[:5]):
         d = descs[i] if i < len(descs) else ""
         link = links[i] if i < len(links) else ""
         lines.append(f"- {title}: {d} {link}".strip())
     return "\n".join(lines)
+
+
+async def get_patch_context() -> str:
+    async with aiohttp.ClientSession() as session:
+        data = await fetch_json(session, f"{OPENDOTA}/constants/patch")
+    if not data or len(data) < 2:
+        return "Патч: данных OpenDota нет."
+    cur = data[-1]
+    prev = data[-2]
+    return (
+        f"Текущий патч Доты: {cur.get('name')} (с {cur.get('date')}). "
+        f"Предыдущий: {prev.get('name')} (с {prev.get('date')}). "
+        f"Если мало игр на новом патче — скажи, что выборка тонкая."
+    )
 
 
 async def load_heroes():
@@ -236,7 +240,6 @@ async def find_team(query: str) -> Optional[dict]:
 
 
 async def get_team_form(team_id: int) -> str:
-    """Последние матчи = состояние команды (как у Геннадия по истории)."""
     async with aiohttp.ClientSession() as session:
         data = await fetch_json(session, f"{OPENDOTA}/teams/{team_id}/matches")
     matches = (data or [])[:10]
@@ -266,7 +269,11 @@ async def get_team_roster_notes(team: dict) -> str:
     current = [p for p in players if p.get("is_current_team_member")]
     if not current:
         return f"{name}: текущий состав OpenDota не отдал — не выдумывай"
-    names = [str(p.get("name") or p.get("personaname")) for p in current[:7] if p.get("name") or p.get("personaname")]
+    names = [
+        str(p.get("name") or p.get("personaname"))
+        for p in current[:7]
+        if p.get("name") or p.get("personaname")
+    ]
     return f"ТЕКУЩИЙ состав {name}: {', '.join(names)}"
 
 
@@ -289,20 +296,21 @@ async def get_upcoming_dota_context() -> str:
         for g in pro[:8]:
             lines.append(
                 f"• {g.get('team_name_radiant') or 'R'} vs {g.get('team_name_dire') or 'D'} | "
-                f"{g.get('radiant_score',0)}:{g.get('dire_score',0)}"
+                f"{g.get('radiant_score', 0)}:{g.get('dire_score', 0)}"
             )
     else:
         lines.append("Лайв про не вижу.")
     async with aiohttp.ClientSession() as session:
         prom = await fetch_json(session, f"{OPENDOTA}/proMatches") or []
     if prom:
-        lines.append("Свежие завершённые (форма лиги/команд):")
+        lines.append("Свежие завершённые:")
         for m in prom[:10]:
             lines.append(
                 f"• {m.get('radiant_name') or '?'} vs {m.get('dire_name') or '?'} | "
                 f"{m.get('league_name') or '?'} | {'R' if m.get('radiant_win') else 'D'} win"
             )
-    lines.append("Календаря на завтра OpenDota полностью нет. BO5 не угадывай.")
+    lines.append(await get_patch_context())
+    lines.append("Календаря на завтра полностью нет. BO5 не угадывай.")
     return "\n".join(lines)
 
 
@@ -324,7 +332,10 @@ async def internet_bundle(user_text: str, teams: List[str], sport_hint: str) -> 
     for r in results:
         if isinstance(r, str) and r.strip():
             chunks.append(r)
-    chunks.append("Нет состава/BO/кэфа в тексте выше — не выдумывай. БК: BetBoom/Pari/Winline/Fonbet.")
+    chunks.append(
+        "Нет состава/BO/кэфа в тексте выше — не выдумывай. "
+        "БК: BetBoom/Pari/Winline/Fonbet."
+    )
     return "\n\n".join(chunks)[:6000]
 
 
@@ -395,12 +406,16 @@ def make_probability_graph(probs: dict, title: str = "Шансы") -> bytes:
     ax.fill_between(x, values, 50, where=[v >= 50 for v in values], color="#2ecc71", alpha=0.15)
     ax.fill_between(x, values, 50, where=[v < 50 for v in values], color="#e74c3c", alpha=0.15)
     ax.axhline(50, color="#3d4a63", linewidth=1, linestyle="--")
-    ax.plot(x, values, color="#f0b429", linewidth=3.2, marker="o", markersize=10,
-            markerfacecolor="#0b0f1a", markeredgewidth=2.5, markeredgecolor="#f0b429")
+    ax.plot(
+        x, values, color="#f0b429", linewidth=3.2, marker="o", markersize=10,
+        markerfacecolor="#0b0f1a", markeredgewidth=2.5, markeredgecolor="#f0b429",
+    )
     for i, v in enumerate(values):
         color = "#2ecc71" if v >= 50 else "#e74c3c"
-        ax.annotate(f"{v:.0f}%", (i, v), textcoords="offset points", xytext=(0, 14),
-                    ha="center", color=color, fontsize=12, fontweight="bold")
+        ax.annotate(
+            f"{v:.0f}%", (i, v), textcoords="offset points", xytext=(0, 14),
+            ha="center", color=color, fontsize=12, fontweight="bold",
+        )
     ax.set_xticks(x)
     ax.set_xticklabels(labels, color="#d7e0f2", fontsize=11)
     ax.set_ylabel("Шанс %", color="#9aa6bf")
@@ -466,7 +481,7 @@ async def ask_kate(user_text: str, extra_context: str = "", history: list | None
     if notes:
         messages.append({"role": "system", "content": "Заметки:\n- " + "\n- ".join(notes[-8:])})
     if extra_context:
-        messages.append({"role": "system", "content": f"Свежий контекст (форма, составы, матчи):\n{extra_context}"})
+        messages.append({"role": "system", "content": f"Свежий контекст:\n{extra_context}"})
     if history:
         for role, content in history[-12:]:
             messages.append({"role": role, "content": content})
@@ -514,8 +529,8 @@ def guess_gender(user) -> str:
 async def cmd_start(message: Message):
     await message.answer(
         "Йо, я Кэйт.\n"
-        "Беру форму по последним матчам, текущие составы, лайв OpenDota + веб.\n"
-        "Говорю коротко, по делу, с подколом.\n"
+        "Форма по последним матчам, текущие составы, патч, лайв OpenDota + веб.\n"
+        "Коротко, по делу, с подколом.\n"
         "«голосом» — озвучу. БК: BetBoom / Pari / Winline / Fonbet."
     )
 
@@ -555,7 +570,7 @@ async def handle_text(message: Message):
                 await message.answer("Голос не записался.")
         return
 
-    await message.answer("Сек, смотрю форму и составы…")
+    await message.answer("Сек, смотрю форму, составы и патч…")
 
     await load_heroes()
     await load_pro_teams(force=True)
@@ -563,8 +578,8 @@ async def handle_text(message: Message):
     team_names = extract_team_names(text)
     extra_parts = [
         gender_hint,
-        "Учитывай последние матчи как состояние команды. Состав — только текущий из контекста. "
-        "BO5 только если известно.",
+        "Учитывай последние матчи как состояние команды. Состав — только текущий. "
+        "BO5 только если известно. Используй патч из контекста.",
     ]
     graph_bytes = None
 
@@ -575,8 +590,13 @@ async def handle_text(message: Message):
     except Exception as e:
         logger.error(f"internet: {e}")
 
-    if sport == "dota" or any(w in lower for w in ["дота", "dota", "ближайш", "сегодня", "завтра", "матчи", "лайв"]):
+    if sport == "dota" or any(w in lower for w in ["дота", "dota", "ближайш", "сегодня", "завтра", "матчи", "лайв", "патч"]):
         extra_parts.append(await get_upcoming_dota_context())
+    else:
+        try:
+            extra_parts.append(await get_patch_context())
+        except Exception:
+            pass
 
     match_id = None
     m = re.search(r"(?:matchid|match|матч)[^\d]*(\d{8,12})", lower)
@@ -608,9 +628,7 @@ async def handle_text(message: Message):
             if tid:
                 form = await get_team_form(tid)
                 roster = await get_team_roster_notes(t)
-                extra_parts.append(
-                    f"{name}\n{form}\n{roster}\nРейтинг: {t.get('rating') or '—'}"
-                )
+                extra_parts.append(f"{name}\n{form}\n{roster}\nРейтинг: {t.get('rating') or '—'}")
         if len(teams_found) >= 2:
             r1 = teams_found[0].get("rating") or 1000
             r2 = teams_found[1].get("rating") or 1000
@@ -620,8 +638,8 @@ async def handle_text(message: Message):
             n2 = teams_found[1].get("name") or "T2"
             graph_bytes = make_probability_graph(probs, title=f"{n1} vs {n2}")
             extra_parts.append(
-                f"Предварительные % по рейтингу/форме: 10={probs['10']:.0f} 20={probs['20']:.0f} "
-                f"30={probs['30']:.0f} лейт={probs['late']:.0f}. Без драфта это только форма."
+                f"Предварительные %: 10={probs['10']:.0f} 20={probs['20']:.0f} "
+                f"30={probs['30']:.0f} лейт={probs['late']:.0f}. Без драфта — только форма."
             )
 
     mentioned = find_heroes_in_text(text)
